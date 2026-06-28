@@ -18,7 +18,7 @@ vi.setConfig({ testTimeout: 15000, hookTimeout: 15000 });
 const execFileAsync = promisify(execFile);
 const schemaPath = resolve(resolveCcbProjectRoot(), "docs/.ccb/schemas/event-store-contract-v0.1.json");
 
-const EVENT_TYPES = [
+const JSON_SCHEMA_EVENT_TYPES = [
   "codex_receipt_ready",
   "user_arbitration_submitted",
   "session_resumed",
@@ -30,6 +30,12 @@ const EVENT_TYPES = [
   "codex_rejected",
   "requirement_materialized",
   "subtask_planning_inherited"
+] as const;
+
+const EVENT_TYPES = [
+  ...JSON_SCHEMA_EVENT_TYPES,
+  "collaboration_profile_decided",
+  "risk_envelope_updated"
 ] as const;
 
 type EventType = (typeof EVENT_TYPES)[number];
@@ -167,6 +173,45 @@ function validPayloadFor(eventType: EventType): Record<string, unknown> {
         section_id: "pr1-contract",
         linked_spec_id: "docs/03_开发计划/requirement-materialized.md"
       };
+    case "collaboration_profile_decided":
+      return {
+        tier: "standard",
+        ceremony_tier: "standard",
+        pass: "actual",
+        risk_basis: "actual diff touched a money sink API consumer; standard floor applied",
+        negative_evidence: ["no direct settlement write"],
+        waivers: [],
+        verification_minimum: "integration",
+        classifier_coverage: "full",
+        semantic_overrides: [
+          {
+            trigger: "needs_consult",
+            type: "consult_only",
+            reason: "multiple naming options"
+          }
+        ],
+        artifact_minima: {
+          requirement: "brief",
+          archive: "decision_ref"
+        },
+        consult_required: true,
+        evidence_refs: ["diff:market-reward"],
+        touched_surfaces: [{ type: "money_sink", id: "pointApi.addPoint", change: "call" }],
+        local_tier: "standard",
+        effective_tier: "standard",
+        upgraded_from_planned: true
+      };
+    case "risk_envelope_updated":
+      return {
+        surface_ref: { type: "api", id: "GET /market/topic/{id}" },
+        status: "closed",
+        close_evidence: {
+          contract_test_ref: "test:topic-api-contract",
+          backward_compat_ref: "review:topic-api-compat"
+        },
+        floor: "full",
+        opened_by: "subtask-api-contract"
+      };
   }
 }
 
@@ -226,9 +271,9 @@ test("event-store contract schema is Draft 2020-12 with oneOf for canonical even
 
   const schema = JSON.parse(await readFile(schemaPath, "utf8")) as { $schema: string; oneOf: unknown[] };
   assert.equal(schema.$schema, "https://json-schema.org/draft/2020-12/schema");
-  assert.equal(schema.oneOf.length, EVENT_TYPES.length);
+  assert.equal(schema.oneOf.length, JSON_SCHEMA_EVENT_TYPES.length);
   const serialized = JSON.stringify(schema);
-  for (const eventType of EVENT_TYPES) {
+  for (const eventType of JSON_SCHEMA_EVENT_TYPES) {
     assert.match(serialized, new RegExp(`"const":"${eventType}"`));
     await validateWithJsonSchema(buildEventStorePayload(fixture, eventType));
     await assert.rejects(

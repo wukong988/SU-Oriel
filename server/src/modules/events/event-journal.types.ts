@@ -14,6 +14,8 @@ export const EVENT_JOURNAL_EVENT_TYPES = [
   "codex_rejected",
   "requirement_materialized",
   "subtask_planning_inherited",
+  "collaboration_profile_decided",
+  "risk_envelope_updated",
   "anchor_dispatch_queued",
   "anchor_dispatch_submitted",
   "anchor_dispatch_failed",
@@ -106,6 +108,47 @@ export interface SubtaskPlanningInheritedPayload {
   linked_spec_id: string;
 }
 
+export type CollaborationTier = "full" | "standard" | "lite";
+
+export interface CollaborationProfileDecidedPayload {
+  tier?: CollaborationTier;
+  ceremony_tier?: CollaborationTier;
+  pass: "planned" | "actual";
+  risk_basis: string;
+  negative_evidence: string[];
+  waivers: Array<{
+    action_or_artifact: string;
+    reason: string;
+    [key: string]: unknown;
+  }>;
+  verification_minimum: "static" | "targeted" | "targeted_plus_edge" | "integration" | "full";
+  classifier_coverage: "full" | "partial";
+  semantic_overrides: Array<{
+    trigger: string;
+    type: "consult_only" | "consult_plus_decision_record" | "tier_floor";
+    reason?: string;
+    [key: string]: unknown;
+  }>;
+  artifact_minima?: Record<string, unknown>;
+  consult_required?: boolean;
+  evidence_refs?: string[];
+  touched_surfaces?: Array<Record<string, unknown>>;
+  local_tier?: CollaborationTier;
+  effective_tier?: CollaborationTier;
+  upgraded_from_planned?: boolean;
+}
+
+export interface RiskEnvelopeUpdatedPayload {
+  surface_ref: {
+    type: "table" | "api" | "money_sink" | "permission_scope";
+    id: string;
+  };
+  status: "open" | "partially_closed" | "closed";
+  close_evidence?: Record<string, string>;
+  floor?: CollaborationTier;
+  opened_by?: string;
+}
+
 export interface AnchorDispatchQueuedPayload {
   jobId: string;
   command: string;
@@ -179,6 +222,8 @@ export type EventJournalPayload =
   | CodexRejectedPayload
   | RequirementMaterializedPayload
   | SubtaskPlanningInheritedPayload
+  | CollaborationProfileDecidedPayload
+  | RiskEnvelopeUpdatedPayload
   | AnchorDispatchQueuedPayload
   | AnchorDispatchSubmittedPayload
   | AnchorDispatchFailedPayload

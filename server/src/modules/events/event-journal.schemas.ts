@@ -6,10 +6,24 @@ const nonEmptyStringSchema = z.string().trim().min(1);
 const nullableNonEmptyStringSchema = nonEmptyStringSchema.nullable();
 const stringArraySchema = z.array(nonEmptyStringSchema);
 const openObjectSchema = z.record(z.unknown());
+const collaborationTierSchema = z.enum(["full", "standard", "lite"]);
+const classifierCoverageSchema = z.enum(["full", "partial"]);
+const collaborationPassSchema = z.enum(["planned", "actual"]);
+const semanticOverrideTypeSchema = z.enum(["consult_only", "consult_plus_decision_record", "tier_floor"]);
+const verificationMinimumSchema = z.enum(["static", "targeted", "targeted_plus_edge", "integration", "full"]);
+const riskSurfaceTypeSchema = z.enum(["table", "api", "money_sink", "permission_scope"]);
+const riskEnvelopeStatusSchema = z.enum(["open", "partially_closed", "closed"]);
 const devTaskDocumentPathSchema = nonEmptyStringSchema.refine(
   (value) => value.replace(/\\/g, "/").startsWith("docs/03_开发计划/"),
   "dev task document path must point to docs/03_开发计划/"
 );
+
+const closeEvidenceFieldsBySurface: Record<z.infer<typeof riskSurfaceTypeSchema>, string[]> = {
+  table: ["migration_verified_ref", "rollback_or_compat_ref"],
+  api: ["contract_test_ref", "backward_compat_ref"],
+  money_sink: ["invariant_ref", "idempotency_ref", "reconciliation_ref"],
+  permission_scope: ["authz_matrix_ref", "privilege_negative_test_ref"]
+};
 
 export const codexReceiptReadyPayloadSchema = z
   .object({
@@ -42,6 +56,106 @@ const subtaskPlanningInheritedPayloadSchema = z
     linked_spec_id: devTaskDocumentPathSchema
   })
   .strict();
+
+const collaborationProfileDecidedPayloadSchema = z
+  .object({
+    tier: collaborationTierSchema.optional(),
+    ceremony_tier: collaborationTierSchema.optional(),
+    pass: collaborationPassSchema,
+    risk_basis: nonEmptyStringSchema,
+    negative_evidence: stringArraySchema,
+    waivers: z.array(
+      z
+        .object({
+          action_or_artifact: nonEmptyStringSchema,
+          reason: nonEmptyStringSchema
+        })
+        .passthrough()
+    ),
+    verification_minimum: verificationMinimumSchema,
+    classifier_coverage: classifierCoverageSchema,
+    semantic_overrides: z.array(
+      z
+        .object({
+          trigger: nonEmptyStringSchema,
+          type: semanticOverrideTypeSchema,
+          reason: nonEmptyStringSchema.optional()
+        })
+        .passthrough()
+    ),
+    artifact_minima: openObjectSchema.optional(),
+    consult_required: z.boolean().optional(),
+    evidence_refs: stringArraySchema.optional(),
+    touched_surfaces: z.array(openObjectSchema).optional(),
+    local_tier: collaborationTierSchema.optional(),
+    effective_tier: collaborationTierSchema.optional(),
+    upgraded_from_planned: z.boolean().optional()
+  })
+  .strict()
+  .superRefine((payload, context) => {
+    if (!payload.tier && !payload.ceremony_tier) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["ceremony_tier"],
+        message: "either tier or ceremony_tier is required"
+      });
+    }
+    if (payload.tier && payload.ceremony_tier && payload.tier !== payload.ceremony_tier) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["ceremony_tier"],
+        message: "ceremony_tier must match tier when both are present"
+      });
+    }
+  });
+
+const riskEnvelopeUpdatedPayloadSchema = z
+  .object({
+    surface_ref: z
+      .object({
+        type: riskSurfaceTypeSchema,
+        id: nonEmptyStringSchema
+      })
+      .strict(),
+    status: riskEnvelopeStatusSchema,
+    close_evidence: z.record(nonEmptyStringSchema).optional(),
+    floor: collaborationTierSchema.optional(),
+    opened_by: nonEmptyStringSchema.optional()
+  })
+  .strict()
+  .superRefine((payload, context) => {
+    const requiredFields = closeEvidenceFieldsBySurface[payload.surface_ref.type];
+    if (payload.status === "open") return;
+    if (!payload.close_evidence) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["close_evidence"],
+        message: "close_evidence is required when status is not open"
+      });
+      return;
+    }
+    if (payload.status === "partially_closed") {
+      const hasAnyEvidence = requiredFields.some((field) => Boolean(payload.close_evidence?.[field]?.trim()));
+      if (!hasAnyEvidence) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["close_evidence"],
+          message: "partially_closed close_evidence must include at least one typed evidence ref"
+        });
+      }
+    }
+    if (payload.status === "closed") {
+      for (const field of requiredFields) {
+        if (!payload.close_evidence[field]?.trim()) {
+          context.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["close_evidence", field],
+            message: `${field} is required when status is closed`
+          });
+        }
+      }
+    }
+  });
 
 const anchorDispatchQueuedPayloadSchema = z
   .object({
@@ -126,6 +240,8 @@ export const eventJournalPayloadSchema = z.union([
   codexReceiptReadyPayloadSchema,
   requirementMaterializedPayloadSchema,
   subtaskPlanningInheritedPayloadSchema,
+  collaborationProfileDecidedPayloadSchema,
+  riskEnvelopeUpdatedPayloadSchema,
   anchorDispatchQueuedPayloadSchema,
   anchorDispatchSubmittedPayloadSchema,
   anchorDispatchFailedPayloadSchema,
@@ -147,7 +263,7 @@ const eventEnvelopeSchema = {
   task_id: nonEmptyStringSchema.optional(),
   anchor_id: nullableNonEmptyStringSchema.optional(),
   emitted_at: z.string().datetime(),
-  source_actor: z.enum(["claude", "codex", "user", "system"]).optional(),
+  source_actor: nonEmptyStringSchema.optional(),
   source_component: z
     .enum(["scheduler", "primitive_executor", "guard", "hook", "console", "codex-receipt-bridge"])
     .optional(),
@@ -288,6 +404,20 @@ export const emitEventSchema = z.discriminatedUnion("event_type", [
       ...eventEnvelopeSchema,
       event_type: z.literal("subtask_planning_inherited"),
       payload: subtaskPlanningInheritedPayloadSchema
+    })
+    .strict(),
+  z
+    .object({
+      ...eventEnvelopeSchema,
+      event_type: z.literal("collaboration_profile_decided"),
+      payload: collaborationProfileDecidedPayloadSchema
+    })
+    .strict(),
+  z
+    .object({
+      ...eventEnvelopeSchema,
+      event_type: z.literal("risk_envelope_updated"),
+      payload: riskEnvelopeUpdatedPayloadSchema
     })
     .strict(),
   z

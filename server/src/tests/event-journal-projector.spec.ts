@@ -35,6 +35,43 @@ const payloadByType: Record<EventJournalEventType, Record<string, unknown>> = {
     section_id: "pr1-contract",
     linked_spec_id: "docs/03_开发计划/requirement.md"
   },
+  collaboration_profile_decided: {
+    tier: "standard",
+    ceremony_tier: "standard",
+    pass: "actual",
+    risk_basis: "actual diff touched a money sink API consumer; standard floor applied",
+    negative_evidence: ["no direct settlement write"],
+    waivers: [],
+    verification_minimum: "integration",
+    classifier_coverage: "full",
+    semantic_overrides: [
+      {
+        trigger: "needs_consult",
+        type: "consult_only",
+        reason: "multiple naming options"
+      }
+    ],
+    artifact_minima: {
+      requirement: "brief",
+      archive: "decision_ref"
+    },
+    consult_required: true,
+    evidence_refs: ["diff:market-reward"],
+    touched_surfaces: [{ type: "money_sink", id: "pointApi.addPoint", change: "call" }],
+    local_tier: "standard",
+    effective_tier: "standard",
+    upgraded_from_planned: true
+  },
+  risk_envelope_updated: {
+    surface_ref: { type: "api", id: "GET /market/topic/{id}" },
+    status: "closed",
+    close_evidence: {
+      contract_test_ref: "test:topic-api-contract",
+      backward_compat_ref: "review:topic-api-compat"
+    },
+    floor: "full",
+    opened_by: "subtask-api-contract"
+  },
   anchor_dispatch_queued: {
     jobId: "job_dispatch_queued",
     command:
@@ -168,6 +205,17 @@ test("omits nullable optional envelope fields when EventJournal row stores null"
   assert.equal("correlation_id" in result.value, false);
   assert.equal("state_revision_seen" in result.value, false);
   assert.equal("idempotency_key" in result.value, false);
+});
+
+test("projects collaboration EventJournal rows from plugin source actors", () => {
+  const event = row("collaboration_profile_decided", payloadByType.collaboration_profile_decided, {
+    sourceActor: "collaboration.profile"
+  });
+  const result = eventJournalRowToEnvelope(event);
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.value.event_type, "collaboration_profile_decided");
+  assert.equal(result.value.source_actor, "collaboration.profile");
 });
 
 test("returns payload_parse error for malformed payload JSON", () => {
